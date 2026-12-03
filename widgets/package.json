@@ -1,0 +1,58 @@
+{
+  "name": "aurora-widgets",
+  "version": "1.0.0",
+  "description": "Aurora desktop wallpaper & palette-driven theme rotator with transparent widgets overlay.",
+  "author": "Aurora",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/widgets.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.aurora.desktop",
+    "productName": "Aurora",
+    "directories": {
+      "output": "../dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../build/py/aurora-backend",
+        "to": "backend"
+      },
+      {
+        "from": "../assets/aurora.ico",
+        "to": "aurora.ico"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "../assets/aurora.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Aurora",
+      "installerIcon": "../assets/aurora.ico",
+      "uninstallerIcon": "../assets/aurora.ico"
+    }
+  }
+}

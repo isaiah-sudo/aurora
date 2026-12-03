@@ -1,0 +1,14 @@
+.venv/
+state/
+config.toml
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+*.spec
+.pytest_cache/
+node_modules/
+widgets/node_modules/
+*.log

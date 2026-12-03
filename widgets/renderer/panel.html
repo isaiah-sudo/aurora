@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aurora</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="brand-mark">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <rect width="24" height="24" rx="6" fill="url(#ag)" />
+            <path d="M4 15C8 10 14 14 20 8" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
+            <path d="M4 18C9 14 15 17 20 12" stroke="#a5f3fc" stroke-width="1.6" stroke-linecap="round" opacity="0.8"/>
+            <defs>
+              <linearGradient id="ag" x1="0" y1="0" x2="24" y2="24">
+                <stop stop-color="#0ea5e9"/>
+                <stop offset="0.55" stop-color="#14b8a6"/>
+                <stop offset="1" stop-color="#8b5cf6"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <span class="brand-name">Aurora</span>
+        <span id="baseline-badge" class="badge-protected">Protected · Baseline Saved</span>
+      </div>
+
+      <div class="titlebar-controls">
+        <div class="segmented" role="group" aria-label="Selection Mode">
+          <button id="mode-curated" class="seg-btn active" data-mode="curated">Curated</button>
+          <button id="mode-random" class="seg-btn" data-mode="random">Random</button>
+        </div>
+        <button id="top-restore-btn" class="btn-ghost-danger" title="Restore original pre-Aurora desktop">Restore Original</button>
+        <button id="win-min" class="win-btn" title="Minimize">─</button>
+        <button id="win-close" class="win-btn close" title="Hide to Tray">✕</button>
+      </div>
+    </header>
+
+    <main class="dashboard">
+      <!-- Left: Hero Wallpaper + Palette -->
+      <section class="panel-card hero-card">
+        <div class="card-top-row">
+          <div class="tabs">
+            <button id="tab-active" class="tab-btn active">Active Desktop</button>
+            <button id="tab-candidate" class="tab-btn">Candidate Preview</button>
+          </div>
+          <span id="hero-meta" class="meta-pill">Loading...</span>
+        </div>
+
+        <div class="preview-frame">
+          <img id="hero-img" src="" alt="Wallpaper preview" />
+          <div class="preview-overlay">
+            <div id="hero-title" class="hero-title">Current Wallpaper</div>
+            <div id="hero-tags" class="hero-tags"></div>
+          </div>
+        </div>
+
+        <div class="swatches-grid" id="swatches-grid"></div>
+
+        <div class="hero-actions">
+          <button id="btn-apply-next" class="btn-primary">Apply Next Theme</button>
+          <button id="btn-preview" class="btn-secondary">Preview</button>
+          <button id="btn-veto" class="btn-secondary">Veto</button>
+          <button id="btn-keep" class="btn-icon" title="Favorite current wallpaper">♥</button>
+        </div>
+
+        <label class="switch-row compact">
+          <input type="checkbox" id="chk-dry-run" />
+          <span>Dry-run mode (simulate without modifying desktop)</span>
+        </label>
+      </section>
+
+      <!-- Right: Folders, Widgets, Safety -->
+      <div class="right-col">
+        <section class="panel-card">
+          <div class="card-header">
+            <div>
+              <h2>Wallpaper Folders</h2>
+              <p id="index-summary" class="sub">0 images indexed</p>
+            </div>
+            <div class="btn-group">
+              <button id="btn-rescan" class="btn-sm">Rescan</button>
+              <button id="btn-add-folder" class="btn-sm accent">+ Add Folder</button>
+            </div>
+          </div>
+          <div id="folders-list" class="folders-list"></div>
+        </section>
+
+        <section class="panel-card">
+          <div class="card-header">
+            <div>
+              <h2>Desktop Widgets</h2>
+              <p class="sub">Transparent always-on-top overlay</p>
+            </div>
+            <div class="btn-group">
+              <button id="btn-reset-widgets" class="btn-sm">Reset Layout</button>
+              <label class="toggle-pill">
+                <input type="checkbox" id="chk-overlay-visible" checked />
+                <span>Visible</span>
+              </label>
+            </div>
+          </div>
+          <div id="widgets-list" class="widgets-list"></div>
+        </section>
+
+        <section class="panel-card safety-card">
+          <div class="card-header">
+            <div>
+              <h2>Rotation &amp; Revert</h2>
+              <p id="snap-summary" class="sub">Latest snapshot: none</p>
+            </div>
+            <label class="toggle-pill">
+              <input type="checkbox" id="chk-autorotate" checked />
+              <span>Auto-Rotate</span>
+            </label>
+          </div>
+          <div class="safety-actions">
+            <button id="btn-revert-latest" class="btn-secondary">Undo Last</button>
+            <button id="btn-revert-baseline" class="btn-danger">Restore Original Baseline</button>
+            <button id="btn-quit" class="btn-ghost">Quit</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

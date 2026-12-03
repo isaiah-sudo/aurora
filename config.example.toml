@@ -1,0 +1,50 @@
+# Aurora configuration example
+# Copy to config.toml and customize your wallpaper folders.
+
+folders = [
+    # "C:/Users/You/Pictures/Wallpapers",
+]
+
+state_dir = "./state"
+dry_run = false
+
+[rotation]
+min_interval_minutes = 30
+max_interval_minutes = 90
+no_repeat_window = 10
+hotkey = "ctrl+alt+right"
+debounce_seconds = 2.0
+skip_fullscreen = true
+
+[selection]
+mode = "curated" # "curated" | "random"
+curated_threshold = 0.55
+favorite_weight = 2.5
+recent_weight = 1.5
+recent_days = 7
+long_unseen_max_weight = 2.0
+long_unseen_days = 30
+
+[moods]
+time_of_day_enabled = true
+
+[moods.preferred]
+cool-calm = 1.2
+warm-vivid = 1.0
+muted-soft = 1.1
+high-contrast-dramatic = 1.0
+
+[targets]
+taskbar = true
+windows_terminal = true
+editor = true
+# windows_terminal_settings_path = ""
+editor_colors_path = "./state/targets/colors.json"
+
+[widgets]
+api_host = "127.0.0.1"
+api_port = 17842
+grid_size = 16
+weather_location = "Seattle"
+weather_lat = 47.6062
+weather_lon = -122.3321
