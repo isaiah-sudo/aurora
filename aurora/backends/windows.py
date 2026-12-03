@@ -87,15 +87,41 @@ class _RECT(ctypes.Structure):
     ]
 
 
-def _hex_to_abgr_dword(hex_color: str) -> int:
-    """Convert '#RRGGBB' to Windows ABGR DWORD (0xFFBBGGRR)."""
+def _parse_hex_rgb(hex_color: str) -> tuple[int, int, int]:
     h = hex_color.lstrip("#")
     if len(h) != 6:
         raise ValueError(f"Expected #RRGGBB hex color, got {hex_color!r}")
-    r = int(h[0:2], 16)
-    g = int(h[2:4], 16)
-    b = int(h[4:6], 16)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _hex_to_abgr_dword(hex_color: str) -> int:
+    """Convert '#RRGGBB' to Windows ABGR DWORD (0xFFBBGGRR)."""
+    r, g, b = _parse_hex_rgb(hex_color)
     return (0xFF << 24) | (b << 16) | (g << 8) | r
+
+
+def _hex_to_argb_dword(hex_color: str) -> int:
+    """Convert '#RRGGBB' to Windows ARGB DWORD (0xC4RRGGBB)."""
+    r, g, b = _parse_hex_rgb(hex_color)
+    return (0xC4 << 24) | (r << 16) | (g << 8) | b
+
+
+def _scale_rgb(rgb: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
+    if factor >= 1.0:
+        t = min(1.0, factor - 1.0)
+        return tuple(int(round(c + (255 - c) * t)) for c in rgb)  # type: ignore[return-value]
+    return tuple(max(0, int(round(c * factor))) for c in rgb)  # type: ignore[return-value]
+
+
+def _build_accent_palette(hex_color: str) -> bytes:
+    """Build 32-byte Windows Explorer AccentPalette (8 RGBA 4-byte entries)."""
+    base = _parse_hex_rgb(hex_color)
+    factors = (1.55, 1.35, 1.18, 1.0, 0.80, 0.60, 0.40, 0.25)
+    buf = bytearray()
+    for f in factors:
+        r, g, b = _scale_rgb(base, f)
+        buf.extend((r, g, b, 0x00))
+    return bytes(buf)
 
 
 class DesktopWallpaperCOM:
@@ -251,10 +277,26 @@ class WindowsBackend(DesktopBackend):
 
     def set_accent(self, hex_color: str) -> None:
         abgr = _hex_to_abgr_dword(hex_color)
+        argb = _hex_to_argb_dword(hex_color)
+        darker = _scale_rgb(_parse_hex_rgb(hex_color), 0.80)
+        start_abgr = (0xFF << 24) | (darker[2] << 16) | (darker[1] << 8) | darker[0]
+        palette_bytes = _build_accent_palette(hex_color)
+
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, "AccentColor", 0, winreg.REG_DWORD, abgr)
-            winreg.SetValueEx(k, "ColorizationColor", 0, winreg.REG_DWORD, abgr)
+            winreg.SetValueEx(k, "ColorizationColor", 0, winreg.REG_DWORD, argb)
+            winreg.SetValueEx(k, "ColorizationAfterglow", 0, winreg.REG_DWORD, argb)
             winreg.SetValueEx(k, "ColorPrevalence", 0, winreg.REG_DWORD, 1)
+
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as k:
+            winreg.SetValueEx(k, "AccentColorMenu", 0, winreg.REG_DWORD, abgr)
+            winreg.SetValueEx(k, "StartColorMenu", 0, winreg.REG_DWORD, start_abgr)
+            winreg.SetValueEx(k, "AccentPalette", 0, winreg.REG_BINARY, palette_bytes)
 
         with winreg.CreateKeyEx(
             winreg.HKEY_CURRENT_USER,
@@ -263,8 +305,10 @@ class WindowsBackend(DesktopBackend):
             winreg.KEY_SET_VALUE,
         ) as k:
             winreg.SetValueEx(k, "ColorPrevalence", 0, winreg.REG_DWORD, 1)
+            # Windows requires SystemUsesLightTheme=0 for taskbar accent coloring to take effect
+            winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, 0)
 
-        self.broadcast_setting_change()
+        self.broadcast_setting_change(dwm_argb=argb)
 
     def set_theme_mode(self, mode: Literal["light", "dark"]) -> None:
         val = 1 if mode == "light" else 0
@@ -279,7 +323,7 @@ class WindowsBackend(DesktopBackend):
 
         self.broadcast_setting_change()
 
-    def broadcast_setting_change(self) -> None:
+    def broadcast_setting_change(self, *, dwm_argb: int | None = None) -> None:
         user32 = ctypes.windll.user32
         result = wintypes.DWORD(0)
         for param in ("ImmersiveColorSet", "WindowsThemeElement"):
@@ -288,6 +332,17 @@ class WindowsBackend(DesktopBackend):
                 WM_SETTINGCHANGE,
                 0,
                 param,
+                SMTO_ABORTIFHUNG,
+                3000,
+                ctypes.byref(result),
+            )
+        if dwm_argb is not None:
+            WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320
+            user32.SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_DWMCOLORIZATIONCOLORCHANGED,
+                dwm_argb,
+                1,
                 SMTO_ABORTIFHUNG,
                 3000,
                 ctypes.byref(result),

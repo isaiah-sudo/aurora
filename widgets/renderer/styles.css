@@ -54,7 +54,6 @@ html, body, #overlay-root {
   border-radius: 14px;
   background: color-mix(in srgb, var(--aurora-surface) 94%, transparent);
   border: 1px solid color-mix(in srgb, var(--aurora-accent) 40%, transparent);
-  backdrop-filter: blur(14px);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
@@ -99,7 +98,6 @@ html, body, #overlay-root {
   background: color-mix(in srgb, var(--aurora-surface) 82%, rgba(8, 12, 22, 0.55));
   border: 1px solid color-mix(in srgb, var(--aurora-accent) 26%, rgba(255, 255, 255, 0.14));
   border-top: 2px solid color-mix(in srgb, var(--aurora-accent) 65%, transparent);
-  backdrop-filter: blur(20px);
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.42);
   display: flex;
   flex-direction: column;

@@ -291,11 +291,32 @@ ipcMain.handle("aurora:open-panel", () => {
   if (!OVERLAY_ONLY) showControlPanel();
 });
 
+function startFullscreenWatcher() {
+  let hiddenByFullscreen = false;
+  setInterval(async () => {
+    if (!overlayWindow || overlayWindow.isDestroyed() || !overlayVisible || SMOKE_TEST) return;
+    try {
+      const res = await httpRequest(`${apiBaseUrl}/api/fullscreen`);
+      const fs = Boolean(res.data && res.data.fullscreen);
+      if (fs && !hiddenByFullscreen) {
+        hiddenByFullscreen = true;
+        overlayWindow.hide();
+      } else if (!fs && hiddenByFullscreen) {
+        hiddenByFullscreen = false;
+        overlayWindow.showInactive();
+      }
+    } catch {
+      // Ignore transient errors
+    }
+  }, 1000);
+}
+
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   try {
     const status = await ensureBackend();
     createOverlayWindow();
+    startFullscreenWatcher();
     if (!OVERLAY_ONLY) {
       createControlWindow();
       if (!SMOKE_TEST) setupTrayAndHotkey();

@@ -545,6 +545,8 @@ class AuroraAPIServer:
                     self._send_json(200, api.read_theme_payload())
                 elif path == "/api/status":
                     self._send_json(200, api.read_status())
+                elif path == "/api/fullscreen":
+                    self._send_json(200, {"fullscreen": bool(is_fullscreen_app_active())})
                 elif path == "/api/sysmon":
                     self._send_json(200, api.read_sysmon())
                 elif path == "/api/media":

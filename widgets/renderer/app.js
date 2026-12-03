@@ -318,7 +318,7 @@ async function boot() {
     // Fallback if SSE unavailable
   }
 
-  setInterval(pollTelemetry, 2000);
+  setInterval(() => { if (!document.hidden) pollTelemetry(); }, 4000);
   setInterval(pollWeather, 300000);
 }
 

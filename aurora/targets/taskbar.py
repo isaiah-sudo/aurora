@@ -35,7 +35,7 @@ class TaskbarTarget(ThemeTarget):
     def apply(self, palette: Palette, backend: DesktopBackend) -> None:
         rendered = self.render(palette)
         atomic_write_text(self.rendered_reg_path, rendered)
-        if backend.supports("accent"):
-            backend.set_accent(palette.accent)
         if backend.supports("theme_mode"):
             backend.set_theme_mode(palette.mode)
+        if backend.supports("accent"):
+            backend.set_accent(palette.accent)

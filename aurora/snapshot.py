@@ -57,7 +57,12 @@ TRACKED_REGISTRY_KEYS: list[tuple[str, str, list[str]]] = [
     (
         "HKCU",
         r"Software\Microsoft\Windows\DWM",
-        ["AccentColor", "ColorizationColor", "ColorPrevalence"],
+        ["AccentColor", "ColorizationColor", "ColorizationAfterglow", "ColorPrevalence"],
+    ),
+    (
+        "HKCU",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+        ["AccentColorMenu", "StartColorMenu", "AccentPalette"],
     ),
     (
         "HKCU",
@@ -99,6 +104,9 @@ def _format_reg_export(state: dict[str, dict[str, dict[str, Any] | None]]) -> st
             val = entry["value"]
             if vtype == "DWORD":
                 lines.append(f'"{val_name}"=dword:{int(val):08x}')
+            elif vtype == "BINARY":
+                hex_pairs = ",".join(f"{b:02x}" for b in bytes.fromhex(str(val)))
+                lines.append(f'"{val_name}"=hex:{hex_pairs}')
             else:
                 escaped = str(val).replace("\\", "\\\\").replace('"', '\\"')
                 lines.append(f'"{val_name}"="{escaped}"')
@@ -121,8 +129,12 @@ class WindowsRegistryStore(RegistryStore):
                     for name in names:
                         try:
                             val, reg_type = winreg.QueryValueEx(k, name)
-                            tname = "DWORD" if reg_type == winreg.REG_DWORD else "SZ"
-                            out[full_key][name] = {"type": tname, "value": val}
+                            if reg_type == winreg.REG_DWORD:
+                                out[full_key][name] = {"type": "DWORD", "value": val}
+                            elif reg_type == winreg.REG_BINARY:
+                                out[full_key][name] = {"type": "BINARY", "value": bytes(val).hex()}
+                            else:
+                                out[full_key][name] = {"type": "SZ", "value": val}
                         except FileNotFoundError:
                             out[full_key][name] = None
             except FileNotFoundError:
@@ -144,6 +156,8 @@ class WindowsRegistryStore(RegistryStore):
                             pass
                     elif entry["type"] == "DWORD":
                         winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, int(entry["value"]))
+                    elif entry["type"] == "BINARY":
+                        winreg.SetValueEx(k, name, 0, winreg.REG_BINARY, bytes.fromhex(str(entry["value"])))
                     else:
                         winreg.SetValueEx(k, name, 0, winreg.REG_SZ, str(entry["value"]))
 
