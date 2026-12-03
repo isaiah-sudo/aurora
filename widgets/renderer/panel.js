@@ -10,6 +10,8 @@ let statusState = {};
 let themeState = { active: { palette: {} }, pending: null };
 let widgetCfg = mergeWidgetConfig(computeDefaultWidgets(1920, DEFAULT_GRID_SIZE), {});
 let heroTab = "active";
+let imagesState = [];
+let libraryQuery = "";
 
 const $ = (id) => document.getElementById(id);
 
@@ -53,8 +55,11 @@ function renderHero() {
   $("hero-meta").textContent = [pal.mode || "dark", score].filter(Boolean).join(" · ");
   $("hero-tags").textContent = moods;
 
-  $("tab-active").classList.toggle("active", !showingCand);
-  $("tab-candidate").classList.toggle("active", showingCand);
+  $("tab-active").classList.toggle("active", heroTab === "active");
+  $("tab-candidate").classList.toggle("active", heroTab === "candidate");
+  $("tab-library").classList.toggle("active", heroTab === "library");
+  $("hero-preview-view").classList.toggle("hidden", heroTab === "library");
+  $("library-view").classList.toggle("hidden", heroTab !== "library");
 
   const grid = $("swatches-grid");
   grid.innerHTML = "";
@@ -151,6 +156,87 @@ async function refreshAll() {
   renderWidgetsList();
 }
 
+async function loadImages() {
+  try {
+    const res = await api("/api/images");
+    imagesState = res.images || [];
+  } catch {
+    imagesState = [];
+  }
+  renderLibrary();
+}
+
+function renderLibrary() {
+  const grid = $("library-grid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const q = libraryQuery.trim().toLowerCase();
+  const filtered = q
+    ? imagesState.filter(
+        (img) =>
+          img.name.toLowerCase().includes(q) ||
+          (img.mood_tags || []).some((t) => t.toLowerCase().includes(q))
+      )
+    : imagesState;
+
+  if (!filtered.length) {
+    const empty = document.createElement("div");
+    empty.className = "library-empty";
+    empty.textContent = imagesState.length
+      ? "No photos match your search."
+      : "No indexed photos yet. Add a folder or click Choose Photo.";
+    grid.appendChild(empty);
+    return;
+  }
+
+  const activeId = statusState.current_image_id ? Number(statusState.current_image_id) : null;
+  for (const img of filtered) {
+    const card = document.createElement("div");
+    card.className = `library-item${activeId === img.id ? " active" : ""}`;
+    card.title = img.path;
+    card.innerHTML = `
+      <img loading="lazy" src="${apiBase}/api/image-thumb?id=${img.id}" alt="" />
+      <div class="library-caption">${img.name}</div>
+    `;
+    card.addEventListener("click", async () => {
+      const res = await api("/api/actions/apply", "POST", {
+        image_id: img.id,
+        dry_run: $("chk-dry-run").checked,
+      });
+      if (res.theme) themeState = res.theme;
+      if (res.status) statusState = res.status;
+      heroTab = "active";
+      renderStatus();
+      renderHero();
+      renderLibrary();
+      showToast(res.dry_run ? `Dry-run: ${img.name}` : `Applied ${img.name}`);
+    });
+    grid.appendChild(card);
+  }
+}
+
+async function pickAndApplyPhoto() {
+  const chosen = await window.auroraApp?.pickImage?.();
+  if (!chosen) return;
+  showToast("Applying selected photo...");
+  const res = await api("/api/actions/apply", "POST", {
+    path: chosen,
+    dry_run: $("chk-dry-run").checked,
+  });
+  if (!res.ok) {
+    showToast(res.error || "Failed to apply photo");
+    return;
+  }
+  if (res.theme) themeState = res.theme;
+  if (res.status) statusState = res.status;
+  heroTab = "active";
+  renderStatus();
+  renderHero();
+  await loadImages();
+  const name = chosen.split(/[\\/]/).pop();
+  showToast(res.dry_run ? `Dry-run: ${name}` : `Applied ${name}`);
+}
+
 function wireEvents() {
   $("win-min").addEventListener("click", () => window.auroraApp?.windowControl("minimize"));
   $("win-close").addEventListener("click", () => window.auroraApp?.windowControl("close"));
@@ -168,6 +254,17 @@ function wireEvents() {
     heroTab = "candidate";
     renderHero();
   });
+  $("tab-library").addEventListener("click", async () => {
+    heroTab = "library";
+    renderHero();
+    await loadImages();
+  });
+  $("library-search").addEventListener("input", (e) => {
+    libraryQuery = e.target.value || "";
+    renderLibrary();
+  });
+  $("btn-choose-photo").addEventListener("click", pickAndApplyPhoto);
+  $("btn-pick-photo").addEventListener("click", pickAndApplyPhoto);
 
   $("btn-apply-next").addEventListener("click", async () => {
     const res = await api("/api/actions/next", "POST", { dry_run: $("chk-dry-run").checked });

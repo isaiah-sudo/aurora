@@ -51,6 +51,20 @@ def test_api_server_endpoints_and_config_roundtrip(tmp_path: Path) -> None:
         sysmon = _get_json(f"{base}/api/sysmon")
         assert "cpu_percent" in sysmon and "ram_percent" in sysmon
 
+        fs_state = _get_json(f"{base}/api/fullscreen")
+        assert set(fs_state.keys()) == {"fullscreen", "maximized_primary", "background_overlay"}
+        assert all(isinstance(v, bool) for v in fs_state.values())
+
+        req_back = urllib.request.Request(
+            f"{base}/api/overlay/send-to-back",
+            data=json.dumps({"hwnd": 0}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_back, timeout=3.0) as resp:
+            assert resp.status == 200
+            assert json.loads(resp.read().decode("utf-8")) == {"ok": False}
+
         with urllib.request.urlopen(f"{base}/api/wallpaper-thumb", timeout=3.0) as resp:
             assert resp.status == 200
             assert resp.headers.get("Content-Type") == "image/jpeg"
@@ -128,6 +142,39 @@ def test_api_server_status_folders_and_settings(tmp_path: Path) -> None:
                 set_res = json.loads(resp.read().decode("utf-8"))
             assert set_res["status"]["mode"] == "random"
             assert set_res["status"]["paused"] is True
+
+            # List indexed images and fetch thumbnail
+            imgs = _get_json(f"{base}/api/images")["images"]
+            assert len(imgs) == 1
+            img_id = imgs[0]["id"]
+            with urllib.request.urlopen(f"{base}/api/image-thumb?id={img_id}", timeout=5.0) as resp:
+                assert resp.status == 200
+                assert resp.headers.get("Content-Type") == "image/jpeg"
+                assert len(resp.read()) > 50
+
+            # Apply by image_id
+            req_apply_id = urllib.request.Request(
+                f"{base}/api/actions/apply",
+                data=json.dumps({"image_id": img_id}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_apply_id, timeout=5.0) as resp:
+                apply_res = json.loads(resp.read().decode("utf-8"))
+            assert apply_res["ok"] is True
+
+            # Apply an unindexed photo by path
+            custom_wp = make_test_image(tmp_path / "custom.png", bg_rgb=(30, 80, 60), center_rgb=(210, 180, 70))
+            req_apply_path = urllib.request.Request(
+                f"{base}/api/actions/apply",
+                data=json.dumps({"path": str(custom_wp)}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_apply_path, timeout=5.0) as resp:
+                apply_path_res = json.loads(resp.read().decode("utf-8"))
+            assert apply_path_res["ok"] is True
+            assert apply_path_res["status"]["image_count"] == 2
         finally:
             srv.stop()
 

@@ -28,9 +28,14 @@ from aurora.config import (
     prune_default_wallpaper_fallback,
     save_folders_to_config,
 )
-from aurora.indexer import scan_folders
+from aurora.indexer import index_single_image, scan_folders
 from aurora.palette import extract_palette
-from aurora.safety import FileLock, is_fullscreen_app_active
+from aurora.safety import (
+    FileLock,
+    get_foreground_window_state,
+    is_fullscreen_app_active,
+    send_window_to_bottom,
+)
 from aurora.snapshot import atomic_write_text
 
 WMO_WEATHER_CODES: dict[int, str] = {
@@ -221,10 +226,13 @@ class AuroraAPIServer:
         self._net_lock = threading.Lock()
         self._prev_net = psutil.net_io_counters()
         self._prev_net_ts = time.monotonic()
-        self._media_cache = _CacheBox(ttl=2.0)
+        self._media_cache = _CacheBox(ttl=5.0)
         self._weather_cache = _CacheBox(ttl=900.0)
         self._geo_cache: tuple[str, float, float] | None = None
         self._fallback_theme_cache: tuple[str, dict[str, Any]] | None = None
+        self._theme_cache: tuple[tuple[int, int], dict[str, Any]] | None = None
+        self._thumb_cache: dict[tuple[str, int, str], bytes] = {}
+        self._thumb_lock = threading.Lock()
         self._media_worker = _MediaSessionWorker()
         self._stop_event = threading.Event()
         self._sched_thread: threading.Thread | None = None
@@ -269,9 +277,15 @@ class AuroraAPIServer:
     def read_theme_payload(self) -> dict[str, Any]:
         theme_file = self.cfg.state_dir / "current_theme.json"
         pending_file = self.cfg.state_dir / "pending_candidate.json"
+        theme_mtime = theme_file.stat().st_mtime_ns if theme_file.exists() else 0
+        pending_mtime = pending_file.stat().st_mtime_ns if pending_file.exists() else 0
+        mtime_key = (theme_mtime, pending_mtime)
+        if self._theme_cache is not None and self._theme_cache[0] == mtime_key:
+            return self._theme_cache[1]
+
         active: dict[str, Any] = {}
         pending: dict[str, Any] | None = None
-        if theme_file.exists():
+        if theme_mtime:
             try:
                 active = json.loads(theme_file.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
@@ -280,7 +294,7 @@ class AuroraAPIServer:
             fb = self._live_fallback_theme()
             if fb is not None:
                 active = fb
-        if pending_file.exists():
+        if pending_mtime:
             try:
                 pending = json.loads(pending_file.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
@@ -295,7 +309,9 @@ class AuroraAPIServer:
                 "on_accent": "#ffffff",
                 "mode": "dark",
             }
-        return {"active": active, "pending": pending}
+        result = {"active": active, "pending": pending}
+        self._theme_cache = (mtime_key, result)
+        return result
 
     def read_sysmon(self) -> dict[str, Any]:
         cpu = psutil.cpu_percent(interval=None)
@@ -435,6 +451,36 @@ class AuroraAPIServer:
             "current_image_id": cur_id,
         }
 
+    def list_images(self) -> list[dict[str, Any]]:
+        if self.engine is None:
+            return []
+        items: list[dict[str, Any]] = []
+        for row in self.engine.db.list_active_images():
+            accent = None
+            if row.get("palette_json"):
+                try:
+                    accent = json.loads(row["palette_json"]).get("accent")
+                except json.JSONDecodeError:
+                    accent = None
+            moods: list[str] = []
+            if row.get("mood_tags_json"):
+                try:
+                    moods = json.loads(row["mood_tags_json"])
+                except json.JSONDecodeError:
+                    moods = []
+            items.append(
+                {
+                    "id": int(row["id"]),
+                    "name": Path(row["path"]).name,
+                    "path": row["path"],
+                    "aesthetic_score": row.get("aesthetic_score"),
+                    "favorite": bool(row.get("favorite")),
+                    "mood_tags": moods,
+                    "accent": accent,
+                }
+            )
+        return items
+
     def update_folders(self, action: str, folder_path: str | None = None) -> dict[str, Any]:
         if self.engine is None:
             return {"ok": False, "error": "Engine not attached"}
@@ -546,7 +592,15 @@ class AuroraAPIServer:
                 elif path == "/api/status":
                     self._send_json(200, api.read_status())
                 elif path == "/api/fullscreen":
-                    self._send_json(200, {"fullscreen": bool(is_fullscreen_app_active())})
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    raw_hwnd = qs.get("exclude_hwnd", [None])[0]
+                    exclude_hwnd: int | None = None
+                    if raw_hwnd is not None:
+                        try:
+                            exclude_hwnd = int(raw_hwnd)
+                        except ValueError:
+                            exclude_hwnd = None
+                    self._send_json(200, get_foreground_window_state(exclude_hwnd=exclude_hwnd))
                 elif path == "/api/sysmon":
                     self._send_json(200, api.read_sysmon())
                 elif path == "/api/media":
@@ -555,6 +609,48 @@ class AuroraAPIServer:
                     self._send_json(200, api.read_weather())
                 elif path == "/api/widgets/config":
                     self._send_json(200, api.read_widgets_config())
+                elif path == "/api/images":
+                    self._send_json(200, {"images": api.list_images()})
+                elif path == "/api/image-thumb":
+                    if api.engine is None:
+                        self._send_json(404, {"error": "No image available"})
+                        return
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    raw_id = qs.get("id", [None])[0]
+                    try:
+                        img_id = int(raw_id) if raw_id is not None else -1
+                    except ValueError:
+                        img_id = -1
+                    row = api.engine.db.get_image_by_id(img_id) if img_id > 0 else None
+                    wp_path = row.get("path") if row else None
+                    if not wp_path or not Path(wp_path).exists():
+                        self._send_json(404, {"error": "Image not found"})
+                        return
+                    try:
+                        p = Path(wp_path)
+                        cache_key = (str(p), p.stat().st_mtime_ns, "240x150")
+                        with api._thumb_lock:
+                            raw = api._thumb_cache.get(cache_key)
+                        if raw is None:
+                            with Image.open(p) as im:
+                                im = im.convert("RGB")
+                                im.thumbnail((240, 150))
+                                buf = io.BytesIO()
+                                im.save(buf, format="JPEG", quality=80)
+                                raw = buf.getvalue()
+                            with api._thumb_lock:
+                                if len(api._thumb_cache) >= 64:
+                                    api._thumb_cache.pop(next(iter(api._thumb_cache)))
+                                api._thumb_cache[cache_key] = raw
+                        self.send_response(200)
+                        self.send_header("Content-Type", "image/jpeg")
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.send_header("Cache-Control", "max-age=3600")
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.end_headers()
+                        self.wfile.write(raw)
+                    except Exception as exc:
+                        self._send_json(500, {"error": str(exc)})
                 elif path in {"/api/wallpaper-thumb", "/api/candidate-thumb"}:
                     payload = api.read_theme_payload()
                     target_obj = payload["pending"] if path == "/api/candidate-thumb" else payload["active"]
@@ -563,12 +659,21 @@ class AuroraAPIServer:
                         self._send_json(404, {"error": "No wallpaper available"})
                         return
                     try:
-                        with Image.open(wp_path) as im:
-                            im = im.convert("RGB")
-                            im.thumbnail((640, 400))
-                            buf = io.BytesIO()
-                            im.save(buf, format="JPEG", quality=88)
-                            raw = buf.getvalue()
+                        p = Path(wp_path)
+                        cache_key = (str(p), p.stat().st_mtime_ns, "640x400")
+                        with api._thumb_lock:
+                            raw = api._thumb_cache.get(cache_key)
+                        if raw is None:
+                            with Image.open(p) as im:
+                                im = im.convert("RGB")
+                                im.thumbnail((640, 400))
+                                buf = io.BytesIO()
+                                im.save(buf, format="JPEG", quality=88)
+                                raw = buf.getvalue()
+                            with api._thumb_lock:
+                                if len(api._thumb_cache) >= 64:
+                                    api._thumb_cache.pop(next(iter(api._thumb_cache)))
+                                api._thumb_cache[cache_key] = raw
                         self.send_response(200)
                         self.send_header("Content-Type", "image/jpeg")
                         self.send_header("Content-Length", str(len(raw)))
@@ -596,7 +701,7 @@ class AuroraAPIServer:
                         self.wfile.flush()
                         while not api._stop_event.is_set():
                             try:
-                                msg = q.get(timeout=1.0)
+                                msg = q.get(timeout=5.0)
                                 self.wfile.write(msg.encode("utf-8"))
                                 self.wfile.flush()
                             except queue.Empty:
@@ -634,6 +739,12 @@ class AuroraAPIServer:
                     self._send_json(200, saved)
                     return
 
+                if path == "/api/overlay/send-to-back":
+                    hwnd = body.get("hwnd")
+                    ok = send_window_to_bottom(int(hwnd)) if isinstance(hwnd, int) and hwnd > 0 else False
+                    self._send_json(200, {"ok": ok})
+                    return
+
                 if api.engine is None:
                     self._send_json(503, {"error": "Engine not attached"})
                     return
@@ -645,6 +756,49 @@ class AuroraAPIServer:
                     try:
                         with FileLock(api.cfg.lockfile_path, timeout=10.0):
                             res = api.engine.apply_next(respect_debounce=False, respect_fullscreen=False)
+                    finally:
+                        api.engine.cfg.dry_run = prev_dry
+                    self._send_json(
+                        200,
+                        {
+                            "ok": res is not None,
+                            "dry_run": bool(res.dry_run) if res else False,
+                            "theme": api.read_theme_payload(),
+                            "status": api.read_status(),
+                        },
+                    )
+                elif path == "/api/actions/apply":
+                    image_id = body.get("image_id")
+                    raw_path = body.get("path")
+                    row: dict[str, Any] | None = None
+                    try:
+                        with FileLock(api.cfg.lockfile_path, timeout=10.0):
+                            if image_id is not None:
+                                row = api.engine.db.get_image_by_id(int(image_id))
+                            elif raw_path:
+                                row = index_single_image(api.engine.db, Path(str(raw_path)), analyzer=index_analyzer)
+                    except FileNotFoundError as exc:
+                        self._send_json(404, {"ok": False, "error": str(exc)})
+                        return
+                    except Exception as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                        return
+
+                    if not row or row.get("missing"):
+                        self._send_json(404, {"ok": False, "error": "Image not found"})
+                        return
+
+                    prev_dry = api.engine.cfg.dry_run
+                    if "dry_run" in body:
+                        api.engine.cfg.dry_run = bool(body["dry_run"])
+                    try:
+                        with FileLock(api.cfg.lockfile_path, timeout=10.0):
+                            res = api.engine.apply_image(
+                                row,
+                                mode="manual",
+                                respect_debounce=False,
+                                respect_fullscreen=False,
+                            )
                     finally:
                         api.engine.cfg.dry_run = prev_dry
                     self._send_json(

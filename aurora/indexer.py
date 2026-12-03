@@ -115,3 +115,71 @@ def scan_folders(
         stats.marked_missing = db.mark_missing(missing_paths)
 
     return stats
+
+
+def index_single_image(
+    db: AuroraDB,
+    path: Path,
+    *,
+    analyzer: ImageAnalyzer | None = None,
+) -> dict[str, Any]:
+    """Index (or return cached metadata for) a single image file on disk."""
+    p = Path(path).resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"Image file not found: {p}")
+    if p.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise ValueError(f"Unsupported image extension: {p.suffix}")
+
+    st = p.stat()
+    resolved = str(p)
+    prev = db.get_image_by_path(resolved)
+    needs_analysis = analyzer is not None and (
+        prev is None or prev.get("palette_json") is None or prev.get("aesthetic_score") is None
+    )
+    if (
+        prev is not None
+        and abs(float(prev["mtime"]) - st.st_mtime) < 1e-6
+        and int(prev["size_bytes"]) == st.st_size
+        and not needs_analysis
+    ):
+        if prev.get("missing"):
+            img_id = db.upsert_image(
+                path=resolved,
+                mtime=st.st_mtime,
+                size_bytes=st.st_size,
+                width=int(prev["width"]),
+                height=int(prev["height"]),
+            )
+            return db.get_image_by_id(img_id) or prev
+        return prev
+
+    with Image.open(p) as im:
+        width, height = im.size
+
+    palette_json: str | None = None
+    aesthetic_score: float | None = None
+    aesthetic_details_json: str | None = None
+    mood_tags_json: str | None = None
+
+    if analyzer is not None:
+        pal, score, details, moods = analyzer(p)
+        palette_json = json.dumps(pal)
+        aesthetic_score = float(score)
+        aesthetic_details_json = json.dumps(details)
+        mood_tags_json = json.dumps(moods)
+
+    img_id = db.upsert_image(
+        path=resolved,
+        mtime=st.st_mtime,
+        size_bytes=st.st_size,
+        width=width,
+        height=height,
+        palette_json=palette_json,
+        aesthetic_score=aesthetic_score,
+        aesthetic_details_json=aesthetic_details_json,
+        mood_tags_json=mood_tags_json,
+    )
+    row = db.get_image_by_id(img_id)
+    if row is None:
+        raise RuntimeError(f"Failed to load indexed image {img_id}")
+    return row

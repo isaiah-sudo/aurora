@@ -9,7 +9,14 @@ import pytest
 
 from aurora.cli import build_parser
 from aurora.config import load_config
-from aurora.safety import AuroraLockError, Debouncer, FileLock, is_fullscreen_app_active
+from aurora.safety import (
+    AuroraLockError,
+    Debouncer,
+    FileLock,
+    get_foreground_window_state,
+    is_fullscreen_app_active,
+    send_window_to_bottom,
+)
 
 
 def test_file_lock_contention_and_release(tmp_path: Path) -> None:
@@ -77,3 +84,11 @@ def test_cli_dry_run_and_help_flags() -> None:
 def test_fullscreen_detector_smoke() -> None:
     result = is_fullscreen_app_active()
     assert isinstance(result, bool)
+
+
+def test_foreground_window_state_and_send_to_bottom() -> None:
+    state = get_foreground_window_state()
+    assert set(state.keys()) == {"fullscreen", "maximized_primary", "background_overlay"}
+    assert all(isinstance(v, bool) for v in state.values())
+    assert state["background_overlay"] == (state["fullscreen"] or state["maximized_primary"])
+    assert send_window_to_bottom(0) is False

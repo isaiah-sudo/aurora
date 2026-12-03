@@ -46,22 +46,34 @@
           <div class="tabs">
             <button id="tab-active" class="tab-btn active">Active Desktop</button>
             <button id="tab-candidate" class="tab-btn">Candidate Preview</button>
+            <button id="tab-library" class="tab-btn">Library</button>
           </div>
           <span id="hero-meta" class="meta-pill">Loading...</span>
         </div>
 
-        <div class="preview-frame">
-          <img id="hero-img" src="" alt="Wallpaper preview" />
-          <div class="preview-overlay">
-            <div id="hero-title" class="hero-title">Current Wallpaper</div>
-            <div id="hero-tags" class="hero-tags"></div>
+        <div id="hero-preview-view">
+          <div class="preview-frame">
+            <img id="hero-img" src="" alt="Wallpaper preview" />
+            <div class="preview-overlay">
+              <div id="hero-title" class="hero-title">Current Wallpaper</div>
+              <div id="hero-tags" class="hero-tags"></div>
+            </div>
           </div>
+
+          <div class="swatches-grid" id="swatches-grid"></div>
         </div>
 
-        <div class="swatches-grid" id="swatches-grid"></div>
+        <div id="library-view" class="library-view hidden">
+          <div class="library-toolbar">
+            <input id="library-search" class="library-search" type="search" placeholder="Search indexed photos..." />
+            <button id="btn-pick-photo" class="btn-sm accent">Choose Photo...</button>
+          </div>
+          <div id="library-grid" class="library-grid"></div>
+        </div>
 
         <div class="hero-actions">
           <button id="btn-apply-next" class="btn-primary">Apply Next Theme</button>
+          <button id="btn-choose-photo" class="btn-secondary">Choose Photo</button>
           <button id="btn-preview" class="btn-secondary">Preview</button>
           <button id="btn-veto" class="btn-secondary">Veto</button>
           <button id="btn-keep" class="btn-icon" title="Favorite current wallpaper">♥</button>
@@ -93,7 +105,7 @@
           <div class="card-header">
             <div>
               <h2>Desktop Widgets</h2>
-              <p class="sub">Transparent always-on-top overlay</p>
+              <p class="sub">Transparent desktop background overlay</p>
             </div>
             <div class="btn-group">
               <button id="btn-reset-widgets" class="btn-sm">Reset Layout</button>

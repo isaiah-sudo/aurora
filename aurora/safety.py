@@ -126,28 +126,11 @@ class Debouncer:
         return True
 
 
-def is_fullscreen_app_active() -> bool:
-    """Return True if a non-desktop foreground window covers its entire monitor on Windows."""
-    if sys.platform != "win32":
-        return False
-
+if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
-    user32 = ctypes.windll.user32
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return False
-
-    class_buf = ctypes.create_unicode_buffer(256)
-    user32.GetClassNameW(hwnd, class_buf, 256)
-    if class_buf.value in {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}:
-        return False
-
-    if user32.IsIconic(hwnd):
-        return False
-
-    class RECT(ctypes.Structure):
+    class _RECT(ctypes.Structure):
         _fields_ = [
             ("left", ctypes.c_long),
             ("top", ctypes.c_long),
@@ -155,38 +138,108 @@ def is_fullscreen_app_active() -> bool:
             ("bottom", ctypes.c_long),
         ]
 
-    class MONITORINFO(ctypes.Structure):
+    class _MONITORINFO(ctypes.Structure):
         _fields_ = [
             ("cbSize", wintypes.DWORD),
-            ("rcMonitor", RECT),
-            ("rcWork", RECT),
+            ("rcMonitor", _RECT),
+            ("rcWork", _RECT),
             ("dwFlags", wintypes.DWORD),
         ]
 
-    win_rect = RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(win_rect)):
-        return False
+    _USER32 = ctypes.WinDLL("user32", use_last_error=True)
+    _SET_WINDOW_POS = _USER32.SetWindowPos
+    _SET_WINDOW_POS.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    _SET_WINDOW_POS.restype = wintypes.BOOL
+    _HWND_BOTTOM = wintypes.HWND(1)
+    _SWP_BOTTOM_FLAGS = 0x0001 | 0x0002 | 0x0010 | 0x0200 | 0x0400
+    _DESKTOP_WINDOW_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
+else:
+    _USER32 = None
+    _SET_WINDOW_POS = None
+
+
+def get_foreground_window_state(exclude_hwnd: int | None = None) -> dict[str, bool]:
+    """Return foreground window fullscreen and primary-monitor maximized state on Windows."""
+    default_state = {
+        "fullscreen": False,
+        "maximized_primary": False,
+        "background_overlay": False,
+    }
+    if sys.platform != "win32" or _USER32 is None:
+        return default_state
+
+    hwnd = _USER32.GetForegroundWindow()
+    if not hwnd:
+        return default_state
+    if exclude_hwnd is not None and hwnd == exclude_hwnd:
+        return default_state
+    if not _USER32.IsWindowVisible(hwnd) or _USER32.IsIconic(hwnd):
+        return default_state
+
+    class_buf = ctypes.create_unicode_buffer(256)
+    _USER32.GetClassNameW(hwnd, class_buf, 256)
+    if class_buf.value in _DESKTOP_WINDOW_CLASSES:
+        return default_state
+
+    win_rect = _RECT()
+    if not _USER32.GetWindowRect(hwnd, ctypes.byref(win_rect)):
+        return default_state
 
     MONITOR_DEFAULTTONEAREST = 2
-    hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+    MONITORINFOF_PRIMARY = 0x1
+    hmon = _USER32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
     if not hmon:
-        return False
+        return default_state
 
-    mi = MONITORINFO()
-    mi.cbSize = ctypes.sizeof(MONITORINFO)
-    if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
-        return False
+    mi = _MONITORINFO()
+    mi.cbSize = ctypes.sizeof(_MONITORINFO)
+    if not _USER32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+        return default_state
 
     mon = mi.rcMonitor
+    work = mi.rcWork
     if (mon.right - mon.left) <= 0 or (mon.bottom - mon.top) <= 0:
-        return False
+        return default_state
 
-    return (
+    is_primary = bool(mi.dwFlags & MONITORINFOF_PRIMARY)
+    is_fullscreen = (
         win_rect.left <= mon.left
         and win_rect.top <= mon.top
         and win_rect.right >= mon.right
         and win_rect.bottom >= mon.bottom
     )
+    covers_work = (
+        win_rect.left <= work.left
+        and win_rect.top <= work.top
+        and win_rect.right >= work.right
+        and win_rect.bottom >= work.bottom
+    )
+    maximized_primary = is_primary and (bool(_USER32.IsZoomed(hwnd)) or covers_work)
+    return {
+        "fullscreen": is_fullscreen,
+        "maximized_primary": maximized_primary,
+        "background_overlay": is_fullscreen or maximized_primary,
+    }
+
+
+def is_fullscreen_app_active() -> bool:
+    """Return True if a non-desktop foreground window covers its entire monitor on Windows."""
+    return get_foreground_window_state()["fullscreen"]
+
+
+def send_window_to_bottom(hwnd: int) -> bool:
+    """Push a window to the bottom of the Z-order without activating or resizing it."""
+    if sys.platform != "win32" or _SET_WINDOW_POS is None or not hwnd or hwnd <= 0:
+        return False
+    return bool(_SET_WINDOW_POS(wintypes.HWND(hwnd), _HWND_BOTTOM, 0, 0, 0, 0, _SWP_BOTTOM_FLAGS))
 
 
 def assert_palette_contrast(palette: Any) -> None:

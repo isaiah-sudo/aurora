@@ -19,24 +19,70 @@ let themeState = { active: { palette: {} }, pending: null };
 let sysmonState = {};
 let mediaState = { playing: false };
 let weatherState = { available: false };
+let isDraggingOrResizing = false;
+let lastIgnoreMouse = true;
+let overlayActive = true;
+let hitRects = [];
+let lastHitTestTs = 0;
 
-function setInteractiveHover(el) {
-  el.addEventListener("mouseenter", () => {
-    window.auroraOverlay?.setIgnoreMouseEvents(false);
-  });
-  el.addEventListener("mouseleave", () => {
-    window.auroraOverlay?.setIgnoreMouseEvents(true);
-  });
+function refreshHitRects() {
+  const rects = [];
+  for (const el of document.querySelectorAll(".interactive-surface")) {
+    if (el.classList.contains("hidden")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      rects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    }
+  }
+  hitRects = rects;
 }
 
-setInteractiveHover(settingsToggle);
-setInteractiveHover(settingsDrawer);
+function isPointOverInteractive(x, y) {
+  for (let i = 0; i < hitRects.length; i++) {
+    const r = hitRects[i];
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}
+
+function setMousePassThrough(ignore) {
+  const next = Boolean(ignore);
+  if (next === lastIgnoreMouse) return;
+  lastIgnoreMouse = next;
+  window.auroraOverlay?.setIgnoreMouseEvents(next);
+}
+
+window.addEventListener("mousemove", (e) => {
+  if (!overlayActive) {
+    setMousePassThrough(true);
+    return;
+  }
+  if (isDraggingOrResizing) {
+    setMousePassThrough(false);
+    return;
+  }
+  const now = performance.now();
+  if (now - lastHitTestTs < 50) return;
+  lastHitTestTs = now;
+  setMousePassThrough(!isPointOverInteractive(e.clientX, e.clientY));
+});
+
+window.addEventListener("blur", () => {
+  if (!isDraggingOrResizing) setMousePassThrough(true);
+});
+document.addEventListener("mouseleave", () => {
+  if (!isDraggingOrResizing) setMousePassThrough(true);
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && !isDraggingOrResizing) setMousePassThrough(true);
+});
 
 settingsToggle.addEventListener("click", () => {
   if (window.auroraOverlay?.openControlPanel) {
     window.auroraOverlay.openControlPanel();
   } else {
     settingsDrawer.classList.toggle("hidden");
+    refreshHitRects();
   }
 });
 
@@ -152,6 +198,8 @@ function makeWidgetContent(id) {
 function attachDragAndResize(card, header, handle, wCfg) {
   header.addEventListener("mousedown", (e) => {
     e.preventDefault();
+    isDraggingOrResizing = true;
+    setMousePassThrough(false);
     const startX = e.clientX - wCfg.x;
     const startY = e.clientY - wCfg.y;
     const onMove = (mv) => {
@@ -160,9 +208,12 @@ function attachDragAndResize(card, header, handle, wCfg) {
       card.style.left = `${wCfg.x}px`;
       card.style.top = `${wCfg.y}px`;
     };
-    const onUp = async () => {
+    const onUp = async (up) => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      isDraggingOrResizing = false;
+      refreshHitRects();
+      setMousePassThrough(!isPointOverInteractive(up.clientX, up.clientY));
       await saveConfig();
     };
     window.addEventListener("mousemove", onMove);
@@ -172,6 +223,8 @@ function attachDragAndResize(card, header, handle, wCfg) {
   handle.addEventListener("mousedown", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    isDraggingOrResizing = true;
+    setMousePassThrough(false);
     const startW = wCfg.width;
     const startH = wCfg.height;
     const ox = e.clientX;
@@ -182,9 +235,12 @@ function attachDragAndResize(card, header, handle, wCfg) {
       card.style.width = `${wCfg.width}px`;
       card.style.height = `${wCfg.height}px`;
     };
-    const onUp = async () => {
+    const onUp = async (up) => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      isDraggingOrResizing = false;
+      refreshHitRects();
+      setMousePassThrough(!isPointOverInteractive(up.clientX, up.clientY));
       await saveConfig();
     };
     window.addEventListener("mousemove", onMove);
@@ -219,43 +275,76 @@ function renderSettingsDrawer() {
 }
 
 function renderWidgets() {
-  stage.innerHTML = "";
+  if (isDraggingOrResizing) return;
+
+  const enabledIds = new Set(
+    Object.values(configState.widgets)
+      .filter((w) => w.enabled)
+      .map((w) => `widget-${w.id}`)
+  );
+
+  for (const existing of Array.from(stage.querySelectorAll(".widget-card"))) {
+    if (!enabledIds.has(existing.id)) {
+      existing.remove();
+    }
+  }
+
   for (const wCfg of Object.values(configState.widgets)) {
     if (!wCfg.enabled) continue;
-    const card = document.createElement("section");
-    card.id = `widget-${wCfg.id}`;
-    card.className = "widget-card interactive-surface";
-    card.style.left = `${wCfg.x}px`;
-    card.style.top = `${wCfg.y}px`;
-    card.style.width = `${wCfg.width}px`;
-    card.style.height = `${wCfg.height}px`;
-    card.style.opacity = String(wCfg.opacity);
+    const cardId = `widget-${wCfg.id}`;
+    let card = document.getElementById(cardId);
+    let body;
 
-    const header = document.createElement("div");
-    header.className = "widget-header";
-    header.textContent = wCfg.label;
+    if (!card) {
+      card = document.createElement("section");
+      card.id = cardId;
+      card.className = "widget-card interactive-surface";
 
-    const body = document.createElement("div");
-    body.className = "widget-body";
-    body.innerHTML = makeWidgetContent(wCfg.id);
+      const header = document.createElement("div");
+      header.className = "widget-header";
+      header.textContent = wCfg.label;
 
-    const handle = document.createElement("div");
-    handle.className = "resize-handle";
+      body = document.createElement("div");
+      body.className = "widget-body";
 
-    card.append(header, body, handle);
-    setInteractiveHover(card);
-    attachDragAndResize(card, header, handle, wCfg);
+      const handle = document.createElement("div");
+      handle.className = "resize-handle";
 
-    card.querySelectorAll("[data-action]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
+      card.append(header, body, handle);
+      attachDragAndResize(card, header, handle, wCfg);
+
+      card.addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-action]");
+        if (!btn) return;
         const act = btn.getAttribute("data-action");
         if (act === "next") await fetch(`${apiBase}/api/actions/next`, { method: "POST" });
         if (act === "revert") await fetch(`${apiBase}/api/actions/revert`, { method: "POST", body: JSON.stringify({ which: "latest" }) });
       });
-    });
 
-    stage.appendChild(card);
+      stage.appendChild(card);
+    } else {
+      body = card.querySelector(".widget-body");
+    }
+
+    const left = `${wCfg.x}px`;
+    const top = `${wCfg.y}px`;
+    const width = `${wCfg.width}px`;
+    const height = `${wCfg.height}px`;
+    const opacity = String(wCfg.opacity);
+
+    if (card.style.left !== left) card.style.left = left;
+    if (card.style.top !== top) card.style.top = top;
+    if (card.style.width !== width) card.style.width = width;
+    if (card.style.height !== height) card.style.height = height;
+    if (card.style.opacity !== opacity) card.style.opacity = opacity;
+
+    const nextHtml = makeWidgetContent(wCfg.id);
+    if (body && body.dataset.lastHtml !== nextHtml) {
+      body.dataset.lastHtml = nextHtml;
+      body.innerHTML = nextHtml;
+    }
   }
+  refreshHitRects();
 }
 
 function renderAll() {
@@ -264,26 +353,28 @@ function renderAll() {
   renderWidgets();
 }
 
-async function pollTelemetry() {
+async function pollSysmon() {
+  if (!overlayActive || document.hidden || !configState.widgets.sysmon?.enabled) return;
   try {
-    const [sys, med, thm] = await Promise.all([
-      fetch(`${apiBase}/api/sysmon`).then((r) => r.json()),
-      fetch(`${apiBase}/api/media`).then((r) => r.json()),
-      fetch(`${apiBase}/api/theme`).then((r) => r.json()),
-    ]);
-    sysmonState = sys;
-    mediaState = med;
-    if (thm?.active?.palette) {
-      themeState = thm;
-      applyThemeTokens(themeState.active.palette);
-    }
+    sysmonState = await fetch(`${apiBase}/api/sysmon`).then((r) => r.json());
+    renderWidgets();
   } catch {
     // Ignore transient errors
   }
-  renderWidgets();
+}
+
+async function pollMedia() {
+  if (!overlayActive || document.hidden || !configState.widgets.media?.enabled) return;
+  try {
+    mediaState = await fetch(`${apiBase}/api/media`).then((r) => r.json());
+    renderWidgets();
+  } catch {
+    // Ignore transient errors
+  }
 }
 
 async function pollWeather() {
+  if (!configState.widgets.weather?.enabled) return;
   try {
     weatherState = await fetch(`${apiBase}/api/weather`).then((r) => r.json());
     renderWidgets();
@@ -292,10 +383,30 @@ async function pollWeather() {
   }
 }
 
+function tickClock() {
+  if (!overlayActive || document.hidden || !configState.widgets.clock?.enabled) return;
+  renderWidgets();
+}
+
+function pollActiveWidgets() {
+  pollSysmon();
+  pollMedia();
+  tickClock();
+}
+
 async function boot() {
   if (window.auroraOverlay?.getApiBaseUrl) {
     apiBase = await window.auroraOverlay.getApiBaseUrl();
   }
+  window.auroraOverlay?.onActiveChange?.((active) => {
+    overlayActive = active;
+    if (active) {
+      refreshHitRects();
+      pollActiveWidgets();
+    } else {
+      setMousePassThrough(true);
+    }
+  });
   await loadConfig();
   try {
     themeState = await fetch(`${apiBase}/api/theme`).then((r) => r.json());
@@ -303,7 +414,7 @@ async function boot() {
     // Default theme tokens
   }
   renderAll();
-  await pollTelemetry();
+  pollActiveWidgets();
   await pollWeather();
 
   try {
@@ -318,8 +429,10 @@ async function boot() {
     // Fallback if SSE unavailable
   }
 
-  setInterval(() => { if (!document.hidden) pollTelemetry(); }, 4000);
-  setInterval(pollWeather, 300000);
+  setInterval(pollSysmon, 5000);
+  setInterval(pollMedia, 8000);
+  setInterval(tickClock, 15000);
+  setInterval(pollWeather, 600000);
 }
 
 boot();
