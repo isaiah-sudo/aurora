@@ -1,0 +1,78 @@
+name: Auto Release Executable
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    name: Create GitHub Release
+    runs-on: windows-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'widgets/package-lock.json'
+
+      - name: Set up Python venv and dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -e . pyinstaller
+
+      - name: Install Electron dependencies
+        shell: pwsh
+        run: npm --prefix widgets ci
+
+      - name: Sync version from Git tag
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($ver -match '^\d+\.\d+\.\d+') {
+            npm --prefix widgets version $ver --no-git-tag-version --allow-same-version
+          }
+
+      - name: Build Windows Installer
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
+
+      - name: Locate and Verify Executable
+        id: find-exe
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path dist -Filter "*.exe" -File | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "Error: No installer .exe file found in dist/"
+            exit 1
+          }
+          Write-Host "Found executable at: $($exe.FullName)"
+          "exe_path=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Release and Upload Asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.find-exe.outputs.exe_path }}
+          name: Aurora ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ## Automated Release for ${{ github.ref_name }}
+            - Automatically built and released via GitHub Actions.
+            - Download the attached `.exe` installer to install and run Aurora.
+          draft: false
+          prerelease: false
